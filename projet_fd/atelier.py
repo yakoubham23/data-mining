@@ -76,8 +76,9 @@ def apercu_colonne(serie):
 
 OPERATIONS = {
     "Valeurs manquantes": ["Remplacer par la moyenne", "Remplacer par la médiane",
-                           "Remplacer par le mode", "Remplacer par une valeur choisie",
-                           "Supprimer les lignes vides", "Transformer les 0 en manquantes"],
+                           "Remplacer par le mode", "Remplacer par la valeur du groupe",
+                           "Remplacer par une valeur choisie", "Supprimer les lignes vides",
+                           "Transformer les 0 en manquantes"],
     "Bruit & outliers": ["Supprimer les outliers (IQR)", "Plafonner les outliers (IQR)",
                          "Lissage par intervalles (binning)", "Transformation log(1 + x)"],
     "Normalisation": ["Min-Max [0 ; 1]", "Z-score (standardisation)",
@@ -99,19 +100,28 @@ SEULEMENT_NUMERIQUE = {
 }
 # Opérations qui ne s'appliquent qu'à une seule colonne à la fois
 UNE_SEULE_COLONNE = {"Renommer", "Regrouper des catégories"}
+# Opérations sur les valeurs manquantes qu'on peut appliquer à quelques lignes seulement
+PORTEE_CHOISIE = {"Remplacer par la moyenne", "Remplacer par la médiane", "Remplacer par le mode",
+                  "Remplacer par la valeur du groupe", "Remplacer par une valeur choisie",
+                  "Supprimer les lignes vides"}
+CASE = "✔ Traiter"
 
 
 def operation_colonne(df, col, operation, options):
     """Appelle la bonne fonction de preprocessing.py pour UNE colonne."""
     o = options
+    lignes = o.get('lignes')   # None = toutes les valeurs manquantes
     correspondance = {
-        "Remplacer par la moyenne": lambda: prep.remplacer_manquantes(df, col, 'Moyenne'),
-        "Remplacer par la médiane": lambda: prep.remplacer_manquantes(df, col, 'Médiane'),
-        "Remplacer par le mode": lambda: prep.remplacer_manquantes(df, col, 'Mode'),
+        "Remplacer par la moyenne": lambda: prep.remplacer_manquantes(df, col, 'Moyenne', lignes=lignes),
+        "Remplacer par la médiane": lambda: prep.remplacer_manquantes(df, col, 'Médiane', lignes=lignes),
+        "Remplacer par le mode": lambda: prep.remplacer_manquantes(df, col, 'Mode', lignes=lignes),
+        "Remplacer par la valeur du groupe":
+            lambda: prep.remplacer_par_groupe(df, col, o.get('groupe'), o.get('methode'), lignes=lignes),
         "Remplacer par une valeur choisie":
             lambda: prep.remplacer_manquantes(df, col, 'Valeur',
-                                              prep.convertir_saisie(o.get('valeur'), df[col])),
-        "Supprimer les lignes vides": lambda: prep.supprimer_lignes_manquantes(df, col),
+                                              prep.convertir_saisie(o.get('valeur'), df[col]),
+                                              lignes=lignes),
+        "Supprimer les lignes vides": lambda: prep.supprimer_lignes_manquantes(df, col, lignes=lignes),
         "Transformer les 0 en manquantes": lambda: prep.zeros_en_manquantes(df, col),
         "Supprimer les outliers (IQR)": lambda: prep.supprimer_outliers(df, col),
         "Plafonner les outliers (IQR)": lambda: prep.plafonner_outliers(df, col),
@@ -146,6 +156,19 @@ def options_operation(df, col, operation):
     options = {}
     if operation == "Remplacer par une valeur choisie":
         options['valeur'] = st.text_input("Valeur de remplacement", "0", key='opt_valeur')
+    elif operation == "Remplacer par la valeur du groupe":
+        # Colonnes qui peuvent servir de groupe : peu de valeurs différentes (classe, sexe, ville...)
+        groupes = [c for c in df.columns if c != col and 1 < df[c].nunique() <= 20]
+        if not groupes:
+            st.warning("Aucune colonne ne peut servir de groupe (il faut 2 à 20 valeurs différentes).")
+            return options
+        options['groupe'] = st.selectbox("Groupe (ex. la classe)", groupes, key='opt_groupe_col',
+                                         index=groupes.index(df.columns[prep.index_cible_probable(df)])
+                                         if df.columns[prep.index_cible_probable(df)] in groupes else 0)
+        options['methode'] = st.radio("Valeur du groupe", ['Médiane', 'Moyenne', 'Mode'],
+                                      horizontal=True, key='opt_groupe_methode')
+        st.caption(f"Chaque valeur manquante reçoit la valeur de **son** groupe : par exemple, la "
+                   f"médiane des lignes ayant le même « {options['groupe']} ».")
     elif operation in ("Intervalles de même largeur", "Intervalles de même effectif"):
         options['nb'] = st.slider("Nombre d'intervalles", 2, 10, 4, key='opt_nb')
     elif operation == "Lissage par intervalles (binning)":
@@ -185,57 +208,107 @@ def onglet_colonnes(df):
 
         options = options_operation(df, cols[0], operation)
 
-        # Vérifications avant d'appliquer
-        probleme = None
-        texte = [c for c in cols if not prep.est_numerique(df[c])]
-        if operation in SEULEMENT_NUMERIQUE and texte:
-            probleme = (f"« {operation} » nécessite des colonnes numériques. "
-                        f"Non numérique(s) : {', '.join(texte)} (encodez-les d'abord).")
-        if operation in UNE_SEULE_COLONNE and len(cols) > 1:
-            probleme = f"« {operation} » s'applique à une seule colonne à la fois."
-        if probleme:
-            st.warning(probleme)
-
-        if st.button(f"✅ Appliquer à {len(cols)} colonne(s)", type='primary',
-                     disabled=probleme is not None, use_container_width=True):
-            nouveau, messages = df, []
-            try:
-                for col in cols:
-                    nouveau, message = operation_colonne(nouveau, col, operation, options)
-                    messages.append(f"{col} : {message}" if len(cols) > 1 else message)
-            except Exception as e:
-                st.error(f"Erreur sur « {col} » : {e}")
-            else:
-                enregistrer(nouveau, f"**{', '.join(cols)}** : {operation} — {' | '.join(messages)}",
-                            col=cols[0] if len(cols) == 1 else None)
+        # ④ Portée : toutes les valeurs manquantes, ou seulement certaines lignes
+        nb_vides = int(df[cols[0]].isnull().sum())
+        choix_lignes = False
+        if operation in PORTEE_CHOISIE and len(cols) == 1 and nb_vides > 0:
+            portee = st.radio("④ Appliquer à", [f"Toutes les valeurs manquantes ({nb_vides})",
+                                                "Choisir les lignes une par une"],
+                              key='opt_portee')
+            choix_lignes = portee.startswith("Choisir")
 
     with droite:
         st.markdown(f"**Aperçu de « {cols[0]} »**")
         apercu_colonne(df[cols[0]])
+
+    # Tableau des lignes vides à cocher (pleine largeur pour voir toute la ligne)
+    if choix_lignes:
+        st.markdown(f"**Lignes où « {cols[0]} » est vide** — cochez celles à traiter avec "
+                    f"« {operation} ». Les autres restent vides pour un traitement suivant.")
+        lignes_vides = df[df[cols[0]].isnull()].copy()
+        lignes_vides.insert(0, CASE, False)
+        coche = st.data_editor(
+            lignes_vides, use_container_width=True, height=min(400, 38 + 35 * len(lignes_vides)),
+            disabled=[c for c in lignes_vides.columns if c != CASE],
+            column_config={CASE: st.column_config.CheckboxColumn(CASE, help="Cocher pour traiter cette ligne")},
+            # La clé change après chaque opération pour repartir de cases décochées
+            key=f"choix_lignes_{len(st.session_state.historique)}_{cols[0]}")
+        options['lignes'] = coche.index[coche[CASE]].tolist()
+        st.caption(f"👉 **{len(options['lignes'])}** ligne(s) cochée(s) sur {nb_vides}.")
+
+    # Vérifications avant d'appliquer
+    probleme = None
+    texte = [c for c in cols if not prep.est_numerique(df[c])]
+    if operation in SEULEMENT_NUMERIQUE and texte:
+        probleme = (f"« {operation} » nécessite des colonnes numériques. "
+                    f"Non numérique(s) : {', '.join(texte)} (encodez-les d'abord).")
+    if (operation == "Remplacer par la valeur du groupe" and texte
+            and options.get('methode') in ('Moyenne', 'Médiane')):
+        probleme = "La moyenne et la médiane nécessitent une colonne numérique : choisissez « Mode »."
+    if operation == "Remplacer par la valeur du groupe" and 'groupe' not in options:
+        probleme = "Aucune colonne de groupe disponible."
+    if operation in UNE_SEULE_COLONNE and len(cols) > 1:
+        probleme = f"« {operation} » s'applique à une seule colonne à la fois."
+    if choix_lignes and not options.get('lignes'):
+        probleme = "Cochez au moins une ligne dans le tableau ci-dessus."
+    if probleme:
+        st.warning(probleme)
+
+    if st.button(f"✅ Appliquer à {len(cols)} colonne(s)" if not choix_lignes
+                 else f"✅ Appliquer aux {len(options.get('lignes', []))} ligne(s) cochée(s)",
+                 type='primary', disabled=probleme is not None, use_container_width=True):
+        nouveau, messages = df, []
+        try:
+            for col in cols:
+                nouveau, message = operation_colonne(nouveau, col, operation, options)
+                messages.append(f"{col} : {message}" if len(cols) > 1 else message)
+        except Exception as e:
+            st.error(f"Erreur sur « {col} » : {e}")
+        else:
+            if choix_lignes:
+                numeros = ', '.join(str(i) for i in options['lignes'][:15])
+                messages.append(f"lignes n° {numeros}{'…' if len(options['lignes']) > 15 else ''}")
+            enregistrer(nouveau, f"**{', '.join(cols)}** : {operation} — {' | '.join(messages)}",
+                        col=cols[0] if len(cols) == 1 else None)
 
 
 # =====================================================================
 # ONGLET 2 — LIGNES
 # =====================================================================
 
-def onglet_lignes(df):
+def filtre_lignes(df):
     st.markdown("#### 🔎 Filtrer les lignes selon une condition")
     c1, c2, c3, c4 = st.columns([1.2, 1, 1.2, 1])
     col = c1.selectbox("Colonne", df.columns, key='f_col')
     operateur = c2.selectbox("Condition", prep.OPERATEURS, key='f_op')
-    valeur = c3.text_input("Valeur", "", key='f_val',
-                           disabled=operateur in ('est vide', "n'est pas vide"))
+    sans_valeur = operateur in ('est vide', "n'est pas vide")
+    valeur = c3.text_input("Valeur", "", key='f_val', disabled=sans_valeur)
     action = c4.radio("Lignes concernées", ['Garder', 'Supprimer'], key='f_action')
 
+    # Sans valeur, « = vide » ne correspond à aucune ligne : « Garder » viderait tout le tableau
+    if not sans_valeur and not valeur.strip():
+        st.caption("✏️ Saisissez une valeur pour la condition.")
+        return
     try:
         nb = int(prep.masque_condition(df, col, operateur, valeur).sum())
-        st.caption(f"👉 **{nb}** ligne(s) sur {len(df)} respectent la condition "
-                   f"« {col} {operateur} {valeur} ».")
-        if st.button("Appliquer le filtre", type='primary'):
-            executer(lambda: prep.filtrer_lignes(df, col, operateur, valeur, action),
-                     f"**Filtre** : {action.lower()} les lignes où {col} {operateur} {valeur}")
     except Exception as e:
         st.caption(f"⚠️ {e}")
+        return
+
+    restantes = nb if action == 'Garder' else len(df) - nb
+    st.caption(f"👉 **{nb}** ligne(s) sur {len(df)} respectent la condition "
+               f"« {col} {operateur} {valeur} » → il en restera **{restantes}**.")
+    if restantes == 0:
+        st.warning("Ce filtre supprimerait toutes les lignes.")
+        return
+    # Le bouton est hors du try : st.rerun() ne doit jamais être attrapé par un except
+    if st.button("Appliquer le filtre", type='primary'):
+        executer(lambda: prep.filtrer_lignes(df, col, operateur, valeur, action),
+                 f"**Filtre** : {action.lower()} les lignes où {col} {operateur} {valeur}")
+
+
+def onglet_lignes(df):
+    filtre_lignes(df)
 
     st.divider()
     gauche, milieu, droite = st.columns(3)

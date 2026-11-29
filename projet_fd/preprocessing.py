@@ -137,17 +137,27 @@ def statistiques_colonne(serie):
 # 3. VALEURS MANQUANTES
 # =====================================================================
 
-def supprimer_lignes_manquantes(df, col):
-    """Supprime les lignes où la colonne est vide."""
-    avant = len(df)
-    df = df.dropna(subset=[col]).reset_index(drop=True)
-    return df, f"{avant - len(df)} ligne(s) supprimée(s)"
+def lignes_a_traiter(df, col, lignes=None):
+    """Les lignes vides de la colonne : toutes, ou seulement celles choisies par l'utilisateur."""
+    vides = df[col].isnull()
+    if lignes is not None:
+        vides = vides & df.index.isin(lignes)
+    return vides
 
 
-def remplacer_manquantes(df, col, methode, valeur=None):
-    """Remplace les valeurs manquantes par : moyenne, médiane, mode ou une valeur fixe."""
+def supprimer_lignes_manquantes(df, col, lignes=None):
+    """Supprime les lignes où la colonne est vide (toutes, ou seulement celles choisies)."""
+    a_supprimer = lignes_a_traiter(df, col, lignes)
+    df = df[~a_supprimer].reset_index(drop=True)
+    return df, f"{int(a_supprimer.sum())} ligne(s) supprimée(s)"
+
+
+def remplacer_manquantes(df, col, methode, valeur=None, lignes=None):
+    """Remplace les valeurs manquantes par : moyenne, médiane, mode ou une valeur fixe.
+    La statistique est calculée sur toutes les valeurs connues de la colonne ;
+    le remplacement ne touche que les lignes choisies (toutes par défaut)."""
     df = df.copy()
-    nb = int(df[col].isnull().sum())
+    a_remplir = lignes_a_traiter(df, col, lignes)
 
     if methode == 'Moyenne':
         remplacement = df[col].mean()
@@ -158,10 +168,38 @@ def remplacer_manquantes(df, col, methode, valeur=None):
     else:  # valeur choisie par l'utilisateur
         remplacement = valeur
 
-    df[col] = df[col].fillna(remplacement)
+    df.loc[a_remplir, col] = remplacement
     if isinstance(remplacement, float):
         remplacement = round(remplacement, 3)
-    return df, f"{nb} valeur(s) remplacée(s) par {remplacement}"
+    return df, f"{int(a_remplir.sum())} valeur(s) remplacée(s) par {remplacement}"
+
+
+def remplacer_par_groupe(df, col, groupe, methode, lignes=None):
+    """Remplace chaque valeur manquante par la moyenne / médiane / mode de SON groupe.
+    Ex. : glycémie manquante d'un patient « malade » → médiane des patients malades."""
+    if groupe == col:
+        raise ValueError("La colonne de groupe doit être différente de la colonne à traiter.")
+    df = df.copy()
+    a_remplir = lignes_a_traiter(df, col, lignes)
+    par_groupe = df.groupby(groupe)[col]
+
+    if methode == 'Moyenne':
+        valeurs = par_groupe.transform('mean')
+    elif methode == 'Médiane':
+        valeurs = par_groupe.transform('median')
+    else:  # mode
+        valeurs = par_groupe.transform(lambda s: s.mode().iloc[0] if s.notna().any() else np.nan)
+
+    df.loc[a_remplir, col] = valeurs[a_remplir]
+    restantes = int(df.loc[a_remplir, col].isnull().sum())   # groupe sans aucune valeur connue
+
+    # Détail des valeurs utilisées pour chaque groupe
+    detail = valeurs.groupby(df[groupe]).first().dropna()
+    texte = ', '.join(f"{g} → {round(v, 3) if isinstance(v, float) else v}" for g, v in detail.items())
+    message = f"{int(a_remplir.sum()) - restantes} valeur(s) remplacée(s) par la {methode.lower()} de leur groupe « {groupe} » ({texte})"
+    if restantes:
+        message += f" — {restantes} restée(s) vide(s) (groupe sans valeur connue)"
+    return df, message
 
 
 def zeros_en_manquantes(df, col):

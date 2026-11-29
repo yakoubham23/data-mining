@@ -124,11 +124,14 @@ def page_donnees():
     # On ne recharge le fichier que s'il est nouveau (sinon on perdrait le prétraitement)
     if fichier is not None and st.session_state.get('fichier_charge') != (fichier.name, fichier.size):
         try:
-            definir_dataset(prep.charger_fichier(fichier), fichier.name)
-            st.session_state.fichier_charge = (fichier.name, fichier.size)
-            st.rerun()
+            donnees = prep.charger_fichier(fichier)
         except Exception as e:
             st.error(f"Impossible de lire le fichier : {e}")
+        else:
+            definir_dataset(donnees, fichier.name)
+            st.session_state.fichier_charge = (fichier.name, fichier.size)
+            # Hors du try : st.rerun() fonctionne en levant une exception interne à Streamlit
+            st.rerun()
 
     with st.expander("🧪 Pas de fichier sous la main ? Essayer un dataset des TP"):
         choix = st.selectbox("Dataset d'exemple", EXEMPLES, key='exemple')
