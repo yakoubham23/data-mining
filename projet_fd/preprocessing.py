@@ -397,7 +397,7 @@ def creer_colonne(df, nom, formule):
     df = df.copy()
     # Un nom de colonne avec espaces ou accents s'écrit entre `accents graves`
     df[nom.strip()] = df.eval(formule)
-    return df, f"colonne « {nom} » = {formule}"
+    return df, f"colonne « {nom} » = `{formule}`"
 
 
 OPERATEURS = ['=', '≠', '>', '≥', '<', '≤', 'contient', 'est vide', "n'est pas vide"]

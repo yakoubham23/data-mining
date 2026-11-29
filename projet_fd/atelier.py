@@ -9,6 +9,8 @@ Onglets :
   ⚖️ Équilibrage & réduction : classes, sélection de variables, ACP
   📜 Historique      : annuler, revenir à une étape, exporter le journal
 """
+import re
+
 import matplotlib.pyplot as plt
 import pandas as pd
 import streamlit as st
@@ -431,7 +433,8 @@ def onglet_historique():
         st.session_state.resultat = None
         st.rerun()
 
-    journal = "\n".join(f"{i}. {op['texte'].replace('**', '')}"
+    # Retire le gras Markdown (**texte**) sans toucher aux formules comme `taille ** 2`
+    journal = "\n".join(f"{i}. {re.sub(r'\*\*(.+?)\*\*', r'\1', op['texte'])}"
                         for i, op in enumerate(historique, start=1))
     c3.download_button("⬇ Exporter le journal (.txt)", journal.encode('utf-8'),
                        file_name="journal_pretraitement.txt", use_container_width=True)
@@ -454,7 +457,7 @@ def page_atelier():
 
     derniere = st.session_state.derniere_op
     if derniere:
-        st.success(f"✔ {derniere['texte'].replace('**', '')}")
+        st.success(f"✔ {derniere['texte']}")
         if derniere['avant'] is not None and derniere['apres'] is not None:
             with st.expander(f"Comparer avant / après sur « {derniere['col']} »", expanded=False):
                 comparaison = pd.DataFrame({'Avant': derniere['avant'], 'Après': derniere['apres']})
