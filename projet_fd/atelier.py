@@ -1,0 +1,481 @@
+"""
+atelier.py — Page « Atelier de données » : contrôle total sur le fichier.
+
+Onglets :
+  🧹 Colonnes        : nettoyage, normalisation, encodage... (une ou plusieurs colonnes)
+  🔢 Lignes          : filtrer, trier, doublons, échantillon
+  ✏️ Édition directe : modifier les cellules, ajouter / supprimer des lignes à la main
+  ➕ Nouvelle colonne : colonne calculée avec une formule
+  ⚖️ Équilibrage & réduction : classes, sélection de variables, ACP
+  📜 Historique      : annuler, revenir à une étape, exporter le journal
+"""
+import matplotlib.pyplot as plt
+import pandas as pd
+import streamlit as st
+
+import charts
+import preprocessing as prep
+
+
+# =====================================================================
+# OUTILS
+# =====================================================================
+
+def afficher(fig):
+    st.pyplot(fig, use_container_width=True)
+    plt.close(fig)
+
+
+def enregistrer(nouveau, texte, col=None):
+    """Enregistre la nouvelle version du tableau dans l'historique, puis recharge la page."""
+    avant = st.session_state.df
+    st.session_state.historique.append({'texte': texte, 'df': avant})
+    st.session_state.derniere_op = {
+        'texte': texte, 'col': col,
+        'avant': prep.statistiques_colonne(avant[col]) if col in avant.columns else None,
+        'apres': prep.statistiques_colonne(nouveau[col]) if col in nouveau.columns else None,
+    }
+    st.session_state.df = nouveau
+    st.session_state.resultat = None
+    st.rerun()
+
+
+def executer(fonction, prefixe, col=None):
+    """Lance une opération ; affiche l'erreur proprement si elle échoue."""
+    try:
+        nouveau, message = fonction()
+    except Exception as e:
+        st.error(f"Erreur : {e}")
+        return
+    enregistrer(nouveau, f"{prefixe} — {message}", col)
+
+
+def colonnes_numeriques(df):
+    return [c for c in df.columns if prep.est_numerique(df[c])]
+
+
+def apercu_colonne(serie):
+    """Métriques + graphique d'une colonne."""
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Type", "Nombre" if prep.est_numerique(serie) else "Texte")
+    c2.metric("Manquantes", int(serie.isnull().sum()))
+    c3.metric("Valeurs uniques", int(serie.nunique()))
+    if serie.isnull().all():
+        st.warning("Cette colonne est entièrement vide : vous pouvez la supprimer.")
+    elif prep.est_numerique(serie) and serie.nunique() > 10:
+        afficher(charts.histogramme_boxplot(serie))
+    else:
+        afficher(charts.barres_categories(serie))
+
+
+# =====================================================================
+# ONGLET 1 — OPÉRATIONS SUR LES COLONNES
+# =====================================================================
+
+OPERATIONS = {
+    "Valeurs manquantes": ["Remplacer par la moyenne", "Remplacer par la médiane",
+                           "Remplacer par le mode", "Remplacer par une valeur choisie",
+                           "Supprimer les lignes vides", "Transformer les 0 en manquantes"],
+    "Bruit & outliers": ["Supprimer les outliers (IQR)", "Plafonner les outliers (IQR)",
+                         "Lissage par intervalles (binning)", "Transformation log(1 + x)"],
+    "Normalisation": ["Min-Max [0 ; 1]", "Z-score (standardisation)",
+                      "Mise à l'échelle décimale"],
+    "Encodage": ["Label Encoding", "One-Hot Encoding"],
+    "Discrétisation": ["Intervalles de même largeur", "Intervalles de même effectif"],
+    "Valeurs": ["Remplacer une valeur par une autre", "Regrouper des catégories", "Arrondir"],
+    "Colonne": ["Renommer", "Dupliquer", "Supprimer", "Convertir en numérique",
+                "Convertir en catégoriel"],
+}
+
+# Opérations qui demandent une colonne numérique
+SEULEMENT_NUMERIQUE = {
+    "Remplacer par la moyenne", "Remplacer par la médiane", "Transformer les 0 en manquantes",
+    "Supprimer les outliers (IQR)", "Plafonner les outliers (IQR)",
+    "Lissage par intervalles (binning)", "Transformation log(1 + x)",
+    "Min-Max [0 ; 1]", "Z-score (standardisation)", "Mise à l'échelle décimale",
+    "Intervalles de même largeur", "Intervalles de même effectif", "Arrondir",
+}
+# Opérations qui ne s'appliquent qu'à une seule colonne à la fois
+UNE_SEULE_COLONNE = {"Renommer", "Regrouper des catégories"}
+
+
+def operation_colonne(df, col, operation, options):
+    """Appelle la bonne fonction de preprocessing.py pour UNE colonne."""
+    o = options
+    correspondance = {
+        "Remplacer par la moyenne": lambda: prep.remplacer_manquantes(df, col, 'Moyenne'),
+        "Remplacer par la médiane": lambda: prep.remplacer_manquantes(df, col, 'Médiane'),
+        "Remplacer par le mode": lambda: prep.remplacer_manquantes(df, col, 'Mode'),
+        "Remplacer par une valeur choisie":
+            lambda: prep.remplacer_manquantes(df, col, 'Valeur',
+                                              prep.convertir_saisie(o.get('valeur'), df[col])),
+        "Supprimer les lignes vides": lambda: prep.supprimer_lignes_manquantes(df, col),
+        "Transformer les 0 en manquantes": lambda: prep.zeros_en_manquantes(df, col),
+        "Supprimer les outliers (IQR)": lambda: prep.supprimer_outliers(df, col),
+        "Plafonner les outliers (IQR)": lambda: prep.plafonner_outliers(df, col),
+        "Lissage par intervalles (binning)":
+            lambda: prep.lisser_intervalles(df, col, o.get('nb'), o.get('methode')),
+        "Transformation log(1 + x)": lambda: prep.transformer_log(df, col),
+        "Min-Max [0 ; 1]": lambda: prep.normaliser_minmax(df, col),
+        "Z-score (standardisation)": lambda: prep.standardiser_zscore(df, col),
+        "Mise à l'échelle décimale": lambda: prep.normaliser_decimale(df, col),
+        "Label Encoding": lambda: prep.encoder_label(df, col),
+        "One-Hot Encoding": lambda: prep.encoder_onehot(df, col),
+        "Intervalles de même largeur":
+            lambda: prep.discretiser(df, col, o.get('nb'), 'Même largeur'),
+        "Intervalles de même effectif":
+            lambda: prep.discretiser(df, col, o.get('nb'), 'Même effectif'),
+        "Remplacer une valeur par une autre":
+            lambda: prep.remplacer_valeur(df, col, o.get('ancienne'), o.get('nouvelle')),
+        "Regrouper des catégories":
+            lambda: prep.regrouper_categories(df, col, o.get('categories'), o.get('nom')),
+        "Arrondir": lambda: prep.arrondir(df, col, o.get('decimales')),
+        "Renommer": lambda: prep.renommer_colonne(df, col, o.get('nom')),
+        "Dupliquer": lambda: prep.dupliquer_colonne(df, col),
+        "Supprimer": lambda: prep.supprimer_colonne(df, col),
+        "Convertir en numérique": lambda: prep.changer_type(df, col, 'Numérique'),
+        "Convertir en catégoriel": lambda: prep.changer_type(df, col, 'Catégoriel'),
+    }
+    return correspondance[operation]()
+
+
+def options_operation(df, col, operation):
+    """Affiche les réglages propres à l'opération choisie."""
+    options = {}
+    if operation == "Remplacer par une valeur choisie":
+        options['valeur'] = st.text_input("Valeur de remplacement", "0", key='opt_valeur')
+    elif operation in ("Intervalles de même largeur", "Intervalles de même effectif"):
+        options['nb'] = st.slider("Nombre d'intervalles", 2, 10, 4, key='opt_nb')
+    elif operation == "Lissage par intervalles (binning)":
+        options['nb'] = st.slider("Nombre d'intervalles", 2, 20, 5, key='opt_nb_lissage')
+        options['methode'] = st.radio("Remplacer chaque valeur par",
+                                      ['Moyenne', 'Médiane', 'Bornes'], horizontal=True, key='opt_methode',
+                                      help="Moyenne / médiane de l'intervalle, ou la borne "
+                                           "(min ou max) la plus proche.")
+    elif operation == "Remplacer une valeur par une autre":
+        a, b = st.columns(2)
+        options['ancienne'] = a.text_input("Valeur à remplacer", "", key='opt_ancienne')
+        options['nouvelle'] = b.text_input("Nouvelle valeur (vide = manquante)", "", key='opt_nouvelle')
+    elif operation == "Regrouper des catégories":
+        options['categories'] = st.multiselect("Catégories à regrouper",
+                                               sorted(df[col].dropna().unique(), key=str), key='opt_categories')
+        options['nom'] = st.text_input("Nom du nouveau groupe", "Autre", key='opt_groupe')
+    elif operation == "Arrondir":
+        options['decimales'] = st.slider("Nombre de décimales", 0, 6, 2, key='opt_decimales')
+    elif operation == "Renommer":
+        options['nom'] = st.text_input("Nouveau nom", col, key='opt_renommer')
+    return options
+
+
+def onglet_colonnes(df):
+    gauche, droite = st.columns([1, 1.25], gap='large')
+
+    with gauche:
+        cols = st.multiselect("① Colonne(s) à traiter", list(df.columns),
+                              default=[df.columns[0]], key='op_cols',
+                              help="Vous pouvez choisir plusieurs colonnes : "
+                                   "l'opération sera appliquée à chacune.")
+        categorie = st.radio("② Catégorie", list(OPERATIONS), horizontal=True, key='op_cat')
+        operation = st.selectbox("③ Opération", OPERATIONS[categorie], key='op_nom')
+        if not cols:
+            st.info("Choisissez au moins une colonne.")
+            return
+
+        options = options_operation(df, cols[0], operation)
+
+        # Vérifications avant d'appliquer
+        probleme = None
+        texte = [c for c in cols if not prep.est_numerique(df[c])]
+        if operation in SEULEMENT_NUMERIQUE and texte:
+            probleme = (f"« {operation} » nécessite des colonnes numériques. "
+                        f"Non numérique(s) : {', '.join(texte)} (encodez-les d'abord).")
+        if operation in UNE_SEULE_COLONNE and len(cols) > 1:
+            probleme = f"« {operation} » s'applique à une seule colonne à la fois."
+        if probleme:
+            st.warning(probleme)
+
+        if st.button(f"✅ Appliquer à {len(cols)} colonne(s)", type='primary',
+                     disabled=probleme is not None, use_container_width=True):
+            nouveau, messages = df, []
+            try:
+                for col in cols:
+                    nouveau, message = operation_colonne(nouveau, col, operation, options)
+                    messages.append(f"{col} : {message}" if len(cols) > 1 else message)
+            except Exception as e:
+                st.error(f"Erreur sur « {col} » : {e}")
+            else:
+                enregistrer(nouveau, f"**{', '.join(cols)}** : {operation} — {' | '.join(messages)}",
+                            col=cols[0] if len(cols) == 1 else None)
+
+    with droite:
+        st.markdown(f"**Aperçu de « {cols[0]} »**")
+        apercu_colonne(df[cols[0]])
+
+
+# =====================================================================
+# ONGLET 2 — LIGNES
+# =====================================================================
+
+def onglet_lignes(df):
+    st.markdown("#### 🔎 Filtrer les lignes selon une condition")
+    c1, c2, c3, c4 = st.columns([1.2, 1, 1.2, 1])
+    col = c1.selectbox("Colonne", df.columns, key='f_col')
+    operateur = c2.selectbox("Condition", prep.OPERATEURS, key='f_op')
+    valeur = c3.text_input("Valeur", "", key='f_val',
+                           disabled=operateur in ('est vide', "n'est pas vide"))
+    action = c4.radio("Lignes concernées", ['Garder', 'Supprimer'], key='f_action')
+
+    try:
+        nb = int(prep.masque_condition(df, col, operateur, valeur).sum())
+        st.caption(f"👉 **{nb}** ligne(s) sur {len(df)} respectent la condition "
+                   f"« {col} {operateur} {valeur} ».")
+        if st.button("Appliquer le filtre", type='primary'):
+            executer(lambda: prep.filtrer_lignes(df, col, operateur, valeur, action),
+                     f"**Filtre** : {action.lower()} les lignes où {col} {operateur} {valeur}")
+    except Exception as e:
+        st.caption(f"⚠️ {e}")
+
+    st.divider()
+    gauche, milieu, droite = st.columns(3)
+    with gauche:
+        st.markdown("#### ↕️ Trier")
+        col_tri = st.selectbox("Trier selon", df.columns, key='t_col')
+        croissant = st.radio("Ordre", ['Croissant', 'Décroissant'], horizontal=True,
+                             key='t_ordre') == 'Croissant'
+        if st.button("Trier"):
+            executer(lambda: prep.trier(df, col_tri, croissant), f"**{col_tri}** : tri")
+
+    with milieu:
+        st.markdown("#### 🧽 Nettoyage global")
+        st.caption(f"Doublons : **{int(df.duplicated().sum())}**  —  lignes incomplètes : "
+                   f"**{int(df.isnull().any(axis=1).sum())}**")
+        if st.button("Supprimer les doublons", use_container_width=True):
+            executer(lambda: prep.supprimer_doublons(df), "**Tableau** : doublons")
+        if st.button("Supprimer les lignes incomplètes", use_container_width=True):
+            executer(lambda: prep.supprimer_lignes_incompletes(df), "**Tableau** : lignes incomplètes")
+
+    with droite:
+        st.markdown("#### 🎲 Échantillon aléatoire")
+        nb_lignes = st.number_input("Nombre de lignes à garder", 1, max(1, len(df)),
+                                    min(len(df), 500), key='e_nb')
+        graine = st.number_input("Graine", 0, 9999, 42, key='e_graine')
+        if st.button("Échantillonner"):
+            executer(lambda: prep.echantillonner(df, int(nb_lignes), int(graine)),
+                     "**Tableau** : échantillon")
+
+
+# =====================================================================
+# ONGLET 3 — ÉDITION DIRECTE
+# =====================================================================
+
+def onglet_edition(df):
+    st.markdown("Modifiez les cellules directement, comme dans Excel. "
+                "Pour **ajouter** une ligne : cliquez sous la dernière ligne. "
+                "Pour **supprimer** : cochez les lignes à gauche puis appuyez sur *Suppr*.")
+    if len(df) > 5000:
+        st.caption("Grand tableau : l'édition peut être un peu lente.")
+
+    # La clé change après chaque opération, sinon Streamlit ré-appliquerait les anciennes modifications
+    modifie = st.data_editor(df, num_rows='dynamic', use_container_width=True, height=450,
+                             key=f"editeur_{len(st.session_state.historique)}")
+
+    if modifie.equals(df):
+        st.caption("Aucune modification en attente.")
+    else:
+        st.warning("Modifications non enregistrées.")
+        if st.button("💾 Enregistrer les modifications", type='primary'):
+            enregistrer(modifie.reset_index(drop=True),
+                        f"**Édition manuelle** — {len(df)} → {len(modifie)} ligne(s)")
+
+
+# =====================================================================
+# ONGLET 4 — NOUVELLE COLONNE
+# =====================================================================
+
+def onglet_nouvelle_colonne(df):
+    st.markdown("Créez une colonne calculée à partir des autres avec une **formule**.")
+    c1, c2 = st.columns([1, 2])
+    nom = c1.text_input("Nom de la nouvelle colonne", "nouvelle_colonne", key='nc_nom')
+    formule = c2.text_input("Formule", key='nc_formule', placeholder="ex. :  colonne_a / colonne_b   ou   (colonne_a > 100) * 1")
+
+    with st.expander("📖 Aide et exemples"):
+        st.markdown("""
+| Exemple | Résultat |
+|---|---|
+| `poids / taille ** 2` | IMC (`**` = puissance) |
+| `(age > 50) * 1` | 1 si âge > 50, sinon 0 |
+| `a + b - c` | Somme / différence de colonnes |
+| `` `ma colonne` * 2 `` | Nom avec espaces ou accents : entre accents graves |
+""")
+        st.markdown("**Colonnes disponibles :** " + ", ".join(f"`{c}`" for c in df.columns))
+
+    if formule:
+        try:
+            apercu, _ = prep.creer_colonne(df.head(5), nom, formule)
+            st.markdown("**Aperçu (5 premières lignes)**")
+            st.dataframe(apercu, use_container_width=True)
+        except Exception as e:
+            st.error(f"Formule invalide : {e}")
+            return
+        if st.button("➕ Créer la colonne", type='primary'):
+            executer(lambda: prep.creer_colonne(df, nom, formule), "**Nouvelle colonne**", col=nom)
+
+
+# =====================================================================
+# ONGLET 5 — ÉQUILIBRAGE ET RÉDUCTION
+# =====================================================================
+
+def onglet_reduction(df):
+    numeriques = colonnes_numeriques(df)
+
+    st.markdown("#### ⚖️ Équilibrage des classes")
+    gauche, droite = st.columns([1, 1.3])
+    with gauche:
+        cible = st.selectbox("Colonne des classes (cible)", df.columns,
+                             index=prep.index_cible_probable(df), key='eq_cible')
+        methode = st.radio("Méthode", ['Sur-échantillonnage', 'Sous-échantillonnage'],
+                           key='eq_methode',
+                           help="Sur : on duplique des exemples des classes rares. "
+                                "Sous : on retire des exemples des classes fréquentes.")
+        if df[cible].nunique() > 20:
+            st.warning("Cette colonne a trop de valeurs différentes pour être une classe.")
+        elif st.button("Équilibrer les classes", type='primary'):
+            executer(lambda: prep.equilibrer_classes(df, cible, methode, 42),
+                     f"**{cible}** : équilibrage")
+    with droite:
+        if df[cible].nunique() <= 20:
+            afficher(charts.barres_categories(df[cible], "Répartition actuelle des classes"))
+
+    st.divider()
+    st.markdown("#### 🎯 Sélection de variables")
+    gauche, droite = st.columns(2)
+    with gauche:
+        st.markdown("**Garder les k variables les plus corrélées à la cible**")
+        if len(numeriques) < 3:
+            st.info("Il faut au moins 3 colonnes numériques (la cible + 2 variables).")
+        else:
+            cible_num = st.selectbox("Cible (numérique)", numeriques,
+                                     index=len(numeriques) - 1, key='sel_cible')
+            k = st.slider("Nombre de variables à garder (k)", 1, len(numeriques) - 1,
+                          min(5, len(numeriques) - 1), key='sel_k')
+            if st.button("Sélectionner"):
+                executer(lambda: prep.selection_par_correlation(df, cible_num, k),
+                         f"**Sélection** : {k} meilleures variables pour {cible_num}")
+    with droite:
+        st.markdown("**Supprimer les variables redondantes**")
+        seuil = st.slider("Seuil de corrélation |r|", 0.5, 0.99, 0.9, 0.01, key='red_seuil',
+                          help="Si deux variables ont |r| > seuil, la seconde est supprimée.")
+        exclure = st.selectbox("Colonne à ne jamais supprimer (cible)", ['—'] + list(df.columns),
+                               key='red_cible')
+        if st.button("Supprimer les redondantes", disabled=len(numeriques) < 2):
+            executer(lambda: prep.supprimer_variables_redondantes(
+                         df, seuil, None if exclure == '—' else exclure),
+                     f"**Redondance** : seuil {seuil}")
+
+    st.divider()
+    st.markdown("#### 📉 ACP — Analyse en Composantes Principales")
+    if len(numeriques) < 2:
+        st.info("Il faut au moins 2 colonnes numériques.")
+        return
+    cols_acp = st.multiselect("Colonnes à résumer", numeriques, default=numeriques[:-1],
+                              key='acp_cols')
+    if len(cols_acp) < 2:
+        st.info("Choisissez au moins 2 colonnes.")
+        return
+    if df[cols_acp].isnull().any().any():
+        st.warning("Ces colonnes contiennent des valeurs manquantes : traitez-les d'abord.")
+        return
+    constantes = [c for c in cols_acp if df[c].std() == 0]
+    if constantes:
+        st.warning(f"Colonne(s) constante(s), inutiles pour l'ACP : {', '.join(constantes)}. "
+                   "Retirez-les de la sélection.")
+        return
+    gauche, droite = st.columns([1, 1.4])
+    with gauche:
+        nb = st.slider("Nombre de composantes à garder", 1, len(cols_acp),
+                       min(2, len(cols_acp)), key='acp_nb')
+        if st.button("Appliquer l'ACP", type='primary'):
+            executer(lambda: prep.appliquer_acp(df, cols_acp, nb), "**ACP**")
+    with droite:
+        afficher(charts.variance_acp(df[cols_acp], nb))
+
+
+# =====================================================================
+# ONGLET 6 — HISTORIQUE
+# =====================================================================
+
+def onglet_historique():
+    historique = st.session_state.historique
+    if not historique:
+        st.info("Aucune opération pour l'instant.")
+        return
+
+    for i, op in enumerate(historique, start=1):
+        st.markdown(f"{i}. {op['texte']}")
+
+    st.divider()
+    c1, c2, c3 = st.columns(3)
+    if c1.button("↩ Annuler la dernière opération", use_container_width=True):
+        st.session_state.df = historique.pop()['df']
+        st.session_state.derniere_op = None
+        st.session_state.resultat = None
+        st.rerun()
+
+    etape = c2.selectbox("Revenir à l'état après l'étape n°", range(0, len(historique)),
+                         format_func=lambda i: "0 (données d'origine)" if i == 0 else str(i),
+                         key='hist_etape')
+    if c2.button("⏪ Revenir à cette étape", use_container_width=True):
+        st.session_state.df = historique[etape]['df']
+        del historique[etape:]
+        st.session_state.derniere_op = None
+        st.session_state.resultat = None
+        st.rerun()
+
+    journal = "\n".join(f"{i}. {op['texte'].replace('**', '')}"
+                        for i, op in enumerate(historique, start=1))
+    c3.download_button("⬇ Exporter le journal (.txt)", journal.encode('utf-8'),
+                       file_name="journal_pretraitement.txt", use_container_width=True)
+
+
+# =====================================================================
+# PAGE COMPLÈTE
+# =====================================================================
+
+def page_atelier():
+    st.header("3. Atelier de données")
+    st.caption("Contrôle total sur le fichier : chaque opération est enregistrée et peut être annulée.")
+    df = st.session_state.df
+
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Lignes", df.shape[0])
+    c2.metric("Colonnes", df.shape[1])
+    c3.metric("Valeurs manquantes", int(df.isnull().sum().sum()))
+    c4.metric("Opérations", len(st.session_state.historique))
+
+    derniere = st.session_state.derniere_op
+    if derniere:
+        st.success(f"✔ {derniere['texte'].replace('**', '')}")
+        if derniere['avant'] is not None and derniere['apres'] is not None:
+            with st.expander(f"Comparer avant / après sur « {derniere['col']} »", expanded=False):
+                comparaison = pd.DataFrame({'Avant': derniere['avant'], 'Après': derniere['apres']})
+                st.dataframe(comparaison.map(lambda v: round(v, 4) if isinstance(v, float) else v)
+                             .astype(str), use_container_width=True)
+
+    onglets = st.tabs(["🧹 Colonnes", "🔢 Lignes", "✏️ Édition directe", "➕ Nouvelle colonne",
+                       "⚖️ Équilibrage & réduction", "📜 Historique"])
+    with onglets[0]:
+        onglet_colonnes(df)
+    with onglets[1]:
+        onglet_lignes(df)
+    with onglets[2]:
+        onglet_edition(df)
+    with onglets[3]:
+        onglet_nouvelle_colonne(df)
+    with onglets[4]:
+        onglet_reduction(df)
+    with onglets[5]:
+        onglet_historique()
+
+    st.divider()
+    with st.expander("👁 Voir le tableau actuel"):
+        st.dataframe(df, use_container_width=True)
