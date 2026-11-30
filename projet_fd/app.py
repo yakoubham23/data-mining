@@ -18,6 +18,7 @@ import pandas as pd
 import streamlit as st
 from sklearn.datasets import load_diabetes, load_iris
 from sklearn.model_selection import train_test_split
+from sklearn.tree import export_text
 
 import algorithms as algo
 import atelier
@@ -509,10 +510,27 @@ def resultats_classification(res):
             c2.metric("Indice de Gini à la racine", f"{algo.gini(res['y_train']):.4f}")
         st.subheader(f"🌳 Arbre de décision (profondeur {modele.get_depth()}, "
                      f"{modele.get_n_leaves()} feuilles)")
-        if modele.get_depth() > 4:
-            st.caption("Seuls les 4 premiers niveaux sont dessinés pour rester lisibles.")
-        afficher(charts.arbre_decision(modele, res['variables']))
-        afficher(charts.importance_variables(modele, res['variables']))
+        max_zoom = max(1, min(5, modele.get_depth()))
+        def_zoom = min(2 if len(modele.classes_) > 4 else 4, max_zoom)
+        if max_zoom > 1:
+            prof_zoom = st.slider("🔍 Niveaux affichés sur le graphe (baissez à 2 pour une lecture parfaite)",
+                                  1, max_zoom, def_zoom, key='tree_zoom')
+        else:
+            prof_zoom = 1
+        afficher(charts.arbre_decision(modele, res['variables'], prof_zoom))
+
+        with st.expander("📜 Règles de décision textuelles (si ... alors ...)"):
+            regles = export_text(modele, feature_names=list(res['variables']), max_depth=5)
+            st.code(regles, language='text')
+
+        if len(res['variables']) == 784:
+            g_imp, d_imp = st.columns([1.4, 1])
+            with g_imp:
+                afficher(charts.importance_variables(modele, res['variables']))
+            with d_imp:
+                afficher(charts.carte_importance_mnist(modele))
+        else:
+            afficher(charts.importance_variables(modele, res['variables']))
 
 
 def resultats_regression(res):

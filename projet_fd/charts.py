@@ -170,13 +170,21 @@ def courbe_k(accuracies, k_choisi):
     return fig
 
 
-def arbre_decision(modele, variables, profondeur_affichee=4):
-    """Dessin de l'arbre de décision (limité à quelques niveaux pour rester lisible)."""
+def arbre_decision(modele, variables, profondeur_affichee=None):
+    """Dessin de l'arbre de décision adapté pour éviter tout chevauchement."""
+    nb_classes = len(modele.classes_)
+    if profondeur_affichee is None:
+        profondeur_affichee = 2 if nb_classes > 4 else 4
     profondeur = min(modele.get_depth(), profondeur_affichee)
-    fig, ax = plt.subplots(figsize=(min(4 * 2 ** profondeur, 26), 2.6 * (profondeur + 1)))
+    
+    # Largeur et proportions adaptées au nombre de classes et de nœuds
+    largeur = min(32, max(14, (5 if nb_classes > 4 else 3.5) * (2 ** min(profondeur, 4))))
+    hauteur = max(5, 3.0 * (profondeur + 1))
+    fig, ax = plt.subplots(figsize=(largeur, hauteur), dpi=130)
     plot_tree(modele, feature_names=list(variables), class_names=[str(c) for c in modele.classes_],
-              filled=True, rounded=True, fontsize=9, max_depth=profondeur_affichee,
-              impurity=True, proportion=False, ax=ax)
+              filled=True, rounded=True, fontsize=9 if profondeur <= 3 else 7,
+              max_depth=profondeur_affichee, impurity=True,
+              proportion=(nb_classes > 4), precision=2, ax=ax)
     fig.tight_layout()
     return fig
 
@@ -184,10 +192,30 @@ def arbre_decision(modele, variables, profondeur_affichee=4):
 def importance_variables(modele, variables):
     importances = np.array(modele.feature_importances_)
     ordre = np.argsort(importances)
-    fig, ax = plt.subplots(figsize=(8, max(3, 0.4 * len(variables))))
+    if len(variables) > 20:
+        # Pour les datasets à haute dimension, n'afficher que le Top 15
+        ordre = ordre[-15:]
+        titre = "Top 15 des variables les plus importantes dans l'arbre"
+    else:
+        titre = "Importance des variables dans l'arbre"
+
+    fig, ax = plt.subplots(figsize=(8, max(3.5, 0.42 * len(ordre))))
     ax.barh(np.array(variables)[ordre], importances[ordre], color=BLEU)
-    ax.set_xlabel("Importance")
-    ax.set_title("Importance des variables dans l'arbre")
+    ax.set_xlabel("Importance (réduction d'impureté)")
+    ax.set_title(titre)
+    fig.tight_layout()
+    return fig
+
+
+def carte_importance_mnist(modele):
+    """Pour 784 pixels : dessine la carte de chaleur 28x28 des pixels importants."""
+    importances = np.array(modele.feature_importances_).reshape(28, 28)
+    fig, ax = plt.subplots(figsize=(4.5, 4))
+    im = ax.imshow(importances, cmap='inferno')
+    ax.set_title("Pixels utilisés par l'arbre (28×28)")
+    ax.set_xticks([])
+    ax.set_yticks([])
+    fig.colorbar(im, ax=ax, shrink=0.8, label='Importance')
     fig.tight_layout()
     return fig
 
