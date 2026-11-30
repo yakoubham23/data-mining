@@ -80,19 +80,25 @@ def barres_categories(serie, titre=None):
 
 def heatmap_correlation(df_numerique):
     """Matrice de corrélation de Pearson avec la valeur dans chaque case."""
+    # Si le dataset est à très haute dimension (ex: 784 pixels), limiter aux 25 variables à plus forte variance
+    if df_numerique.shape[1] > 30:
+        variances = df_numerique.var()
+        top_cols = variances.nlargest(25).index
+        df_numerique = df_numerique[top_cols]
+
     corr = df_numerique.corr()
     n = len(corr)
-    taille = max(6, n * 0.7)
+    taille = min(12, max(6, n * 0.45))
     fig, ax = plt.subplots(figsize=(taille + 1.5, taille))
     im = ax.imshow(corr, cmap='coolwarm', vmin=-1, vmax=1)
     ax.set_xticks(range(n), corr.columns, rotation=45, ha='right')
     ax.set_yticks(range(n), corr.columns)
     ax.grid(False)
-    if n <= 20:
+    if n <= 25:
         for i in range(n):
             for j in range(n):
                 r = corr.iloc[i, j]
-                ax.text(j, i, f"{r:.2f}", ha='center', va='center', fontsize=8,
+                ax.text(j, i, f"{r:.2f}", ha='center', va='center', fontsize=7,
                         color='white' if abs(r) > 0.6 else 'black')
     fig.colorbar(im, label='r de Pearson', shrink=0.8)
     ax.set_title("Matrice de corrélation")

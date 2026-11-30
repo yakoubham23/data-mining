@@ -64,10 +64,15 @@ def dataset_exemple(nom):
         df = iris.frame.rename(columns={'target': 'species'})
         df['species'] = df['species'].map(dict(enumerate(iris.target_names)))
         return df
+    if nom == "MNIST 784 (dataset_554.arff)":
+        chemin_mnist = DOSSIER.parent / 'dataset_554.arff'
+        if not chemin_mnist.exists():
+            chemin_mnist = Path(r"C:\Users\ELASSLI\Downloads\tp1_knn\dataset_554.arff")
+        return prep.lire_arff(chemin_mnist)
     return load_diabetes(as_frame=True, scaled=False).frame   # Diabetes sklearn (TP4)
 
 
-EXEMPLES = ["Diabetes Pima (TP1, TP2)", "Iris (TP3)", "Diabetes sklearn (TP4)"]
+EXEMPLES = ["Diabetes Pima (TP1, TP2)", "Iris (TP3)", "Diabetes sklearn (TP4)", "MNIST 784 (dataset_554.arff)"]
 
 # Au démarrage : aucun fichier. L'utilisateur charge SES données dans la page 1.
 if 'df' not in st.session_state:
@@ -231,7 +236,16 @@ def choisir_parametres():
         # Par défaut : toutes les colonnes numériques, sauf les identifiants (id, index...)
         par_defaut = [c for c in autres if prep.est_numerique(df[c])
                       and c.lower() not in ('id', 'index') and not c.lower().startswith('unnamed')]
-        variables = st.multiselect("Variables explicatives (X)", autres, default=par_defaut)
+        if len(autres) > 50:
+            c_sel1, c_sel2 = st.columns([1, 1])
+            tout_sel = c_sel1.checkbox(f"Sélectionner toutes les {len(autres)} variables (recommandé)", value=True)
+            if tout_sel:
+                variables = par_defaut
+                st.caption(f"✅ Les {len(variables)} variables explicatives sont sélectionnées.")
+            else:
+                variables = st.multiselect("Variables explicatives (X)", autres, default=par_defaut[:20])
+        else:
+            variables = st.multiselect("Variables explicatives (X)", autres, default=par_defaut)
 
     c1, c2, c3 = st.columns(3)
     taille_test = c1.slider("Part du Testing Set", 0.1, 0.5, 0.2, 0.05, format="%.2f")
@@ -472,17 +486,29 @@ def formulaire_prediction(res):
     """Saisie d'un nouvel exemple pour obtenir sa prédiction."""
     with st.expander("🔮 Prédire un nouvel exemple"):
         with st.form("prediction"):
-            colonnes = st.columns(min(4, len(res['variables'])))
-            valeurs = {}
-            for i, var in enumerate(res['variables']):
-                valeurs[var] = colonnes[i % len(colonnes)].number_input(
-                    var, value=float(res['X_train'][var].mean()), format="%.4f")
-            if st.form_submit_button("Prédire", type='primary'):
-                exemple = pd.DataFrame([valeurs])
-                prediction = res['modele'].predict(exemple)[0]
-                if isinstance(prediction, float):
-                    prediction = round(prediction, 3)
-                st.success(f"Prédiction : **{prediction}**")
+            if len(res['variables']) > 50:
+                st.info(f"Dataset à haute dimension ({len(res['variables'])} variables). "
+                        "Choisissez un exemple du Testing Set pour tester la prédiction en direct :")
+                idx_choisi = st.slider("Indice de l'exemple de test à prédire", 0, len(res['X_test']) - 1, 0)
+                exemple_choisi = res['X_test'].iloc[[idx_choisi]]
+                vrai_y = res['y_test'].iloc[idx_choisi]
+                st.write(f"Classe réelle de l'exemple : **{vrai_y}**")
+                if st.form_submit_button("Prédire cet exemple", type='primary'):
+                    pred = res['modele'].predict(exemple_choisi)[0]
+                    correct = str(pred) == str(vrai_y)
+                    st.success(f"Prédiction du modèle : **{pred}** " + ("✅ (Correct !)" if correct else "❌ (Erreur)"))
+            else:
+                colonnes = st.columns(min(4, len(res['variables'])))
+                valeurs = {}
+                for i, var in enumerate(res['variables']):
+                    valeurs[var] = colonnes[i % len(colonnes)].number_input(
+                        var, value=float(res['X_train'][var].mean()), format="%.4f")
+                if st.form_submit_button("Prédire", type='primary'):
+                    exemple = pd.DataFrame([valeurs])
+                    prediction = res['modele'].predict(exemple)[0]
+                    if isinstance(prediction, float):
+                        prediction = round(prediction, 3)
+                    st.success(f"Prédiction : **{prediction}**")
 
 
 # =====================================================================

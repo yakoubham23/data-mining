@@ -211,11 +211,13 @@ def onglet_colonnes(df):
         # ④ Portée : toutes les valeurs manquantes, ou seulement certaines lignes
         nb_vides = int(df[cols[0]].isnull().sum())
         choix_lignes = False
-        if operation in PORTEE_CHOISIE and len(cols) == 1 and nb_vides > 0:
-            portee = st.radio("④ Appliquer à", [f"Toutes les valeurs manquantes ({nb_vides})",
+        if operation in PORTEE_CHOISIE and len(cols) == 1:
+            portee = st.radio("④ Appliquer à", ["Toutes les valeurs manquantes",
                                                 "Choisir les lignes une par une"],
-                              key='opt_portee')
-            choix_lignes = portee.startswith("Choisir")
+                              key='opt_portee', disabled=nb_vides == 0,
+                              captions=[f"{nb_vides} valeur(s) manquante(s)",
+                                        "Voir chaque ligne et cocher celles à traiter"])
+            choix_lignes = portee.startswith("Choisir") and nb_vides > 0
 
     with droite:
         st.markdown(f"**Aperçu de « {cols[0]} »**")

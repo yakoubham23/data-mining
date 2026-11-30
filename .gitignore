@@ -41,6 +41,11 @@ env/
 *.swp
 *.swo
 
+# Large datasets
+dataset_554.arff
+*.arff.gz
+projet_fd/data/patients_pretraite.csv
+
 # OS generated files
 .DS_Store
 Thumbs.db
