@@ -422,7 +422,7 @@ def page_algorithmes():
     else:
         resultats_regression(res)
     formulaire_prediction(res)
-    section_validation_croisee(df, p, nom, params, variables)
+    section_validation_croisee(df_actif, p, nom, params, variables)
 
 
 def section_validation_croisee(df, p, nom, params, variables):
