@@ -563,19 +563,35 @@ def resultats_regression(res):
 def formulaire_prediction(res):
     """Saisie d'un nouvel exemple pour obtenir sa prédiction."""
     with st.expander("🔮 Prédire un nouvel exemple"):
-        with st.form("prediction"):
-            if len(res['variables']) > 50:
-                st.info(f"Dataset à haute dimension ({len(res['variables'])} variables). "
-                        "Choisissez un exemple du Testing Set pour tester la prédiction en direct :")
-                idx_choisi = st.slider("Indice de l'exemple de test à prédire", 0, len(res['X_test']) - 1, 0)
-                exemple_choisi = res['X_test'].iloc[[idx_choisi]]
-                vrai_y = res['y_test'].iloc[idx_choisi]
-                st.write(f"Classe réelle de l'exemple : **{vrai_y}**")
-                if st.form_submit_button("Prédire cet exemple", type='primary'):
+        if len(res['variables']) > 50:
+            st.info(f"Dataset à haute dimension ({len(res['variables'])} variables). "
+                    "Choisissez une image du Testing Set avec le curseur pour tester la prédiction :")
+            idx_choisi = st.slider("Indice de l'image de test", 0, len(res['X_test']) - 1, 0, key='idx_pred_hd')
+            exemple_choisi = res['X_test'].iloc[[idx_choisi]]
+            vrai_y = res['y_test'].iloc[idx_choisi]
+
+            c_img, c_info = st.columns([1, 2])
+            if len(res['variables']) == 784:
+                with c_img:
+                    fig, ax = plt.subplots(figsize=(2.4, 2.4))
+                    img = exemple_choisi.values.astype(float).reshape(28, 28)
+                    ax.imshow(img, cmap='gray')
+                    ax.set_xticks([])
+                    ax.set_yticks([])
+                    ax.set_title(f"Image #{idx_choisi}", fontsize=9)
+                    st.pyplot(fig, use_container_width=False)
+                    plt.close(fig)
+            with c_info:
+                st.markdown(f"**Vraie classe réelle :** `{vrai_y}`")
+                if st.button("🚀 Prédire cet exemple", type='primary', key='btn_pred_hd'):
                     pred = res['modele'].predict(exemple_choisi)[0]
                     correct = str(pred) == str(vrai_y)
-                    st.success(f"Prédiction du modèle : **{pred}** " + ("✅ (Correct !)" if correct else "❌ (Erreur)"))
-            else:
+                    if correct:
+                        st.success(f"Prédiction du modèle : **{pred}** ✅ (Correct !)")
+                    else:
+                        st.error(f"Prédiction du modèle : **{pred}** ❌ (Attendu : {vrai_y})")
+        else:
+            with st.form("prediction"):
                 colonnes = st.columns(min(4, len(res['variables'])))
                 valeurs = {}
                 for i, var in enumerate(res['variables']):
