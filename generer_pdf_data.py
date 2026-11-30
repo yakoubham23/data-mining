@@ -139,29 +139,29 @@ html_content = """<!DOCTYPE html>
         background-color: #fef2f2;
         border: 1px solid #fca5a5;
         border-left: 5px solid #dc2626;
-        padding: 10pt 12pt;
-        margin: 10pt 0;
+        padding: 7pt 10pt;
+        margin: 6pt 0;
         border-radius: 4px;
     }
     .piege-t {
         color: #b91c1c;
         font-weight: bold;
-        font-size: 11.5pt;
-        margin-bottom: 4pt;
+        font-size: 11pt;
+        margin-bottom: 3pt;
     }
     .tip {
         background-color: #ecfdf5;
         border: 1px solid #6ee7b7;
         border-left: 5px solid #059669;
-        padding: 10pt 12pt;
-        margin: 10pt 0;
+        padding: 7pt 10pt;
+        margin: 6pt 0;
         border-radius: 4px;
     }
     .tip-t {
         color: #047857;
         font-weight: bold;
-        font-size: 11.5pt;
-        margin-bottom: 4pt;
+        font-size: 11pt;
+        margin-bottom: 3pt;
     }
     .code-inline {
         font-family: 'Consolas', monospace;
@@ -213,7 +213,7 @@ html_content = """<!DOCTYPE html>
 </ul>
 
 <div class="img-wrap">
-    <img src="mnist_apercu_images.png" alt="Aperçu des chiffres MNIST">
+    <img src="mnist_apercu_images.png" width="580" alt="Aperçu des chiffres MNIST">
     <div class="img-caption">Figure 1 : Vraies images extraites de dataset_554.arff (28×28) et localisation de pixel1 (coin=0) vs pixel407 (centre actif).</div>
 </div>
 
@@ -231,7 +231,7 @@ html_content = """<!DOCTYPE html>
 </ul>
 
 <div class="img-wrap">
-    <img src="mnist_stats_visuelles.png" alt="Statistiques visuelles MNIST">
+    <img src="mnist_stats_visuelles.png" width="580" alt="Statistiques visuelles MNIST">
     <div class="img-caption">Figure 2 : Répartition des 10 classes (gauche), image moyenne des 70 000 chiffres (centre) et carte des zones actives vs bordures mortes (droite).</div>
 </div>
 
@@ -288,7 +288,7 @@ html_content = """<!DOCTYPE html>
     </tr>
 </table>
 
-<h2>5. Les 8 Questions Spéciales sur la Data que le Jury Peut Poser</h2>
+<h2>5. Les 6 Questions Spéciales sur la Data que le Jury Peut Poser</h2>
 
 <div class="piege">
     <div class="piege-t">Q1 : Pourquoi avez-vous choisi <code>pixel407</code> et non <code>pixel1</code> pour la normalisation ?</div>
@@ -334,6 +334,17 @@ $word.Visible = $false
 $html = (Resolve-Path "{html_path}").Path
 $pdf = [System.IO.Path]::ChangeExtension($html, ".pdf")
 $doc = $word.Documents.Open($html)
+
+# Garantir que toutes les images rentrent parfaitement dans les marges A4 sans déborder
+$maxWidth = $doc.PageSetup.PageWidth - $doc.PageSetup.LeftMargin - $doc.PageSetup.RightMargin - 20
+foreach ($shape in $doc.InlineShapes) {{
+    if ($shape.Width -gt $maxWidth) {{
+        $ratio = $shape.Height / $shape.Width
+        $shape.Width = $maxWidth
+        $shape.Height = $maxWidth * $ratio
+    }}
+}}
+
 $doc.SaveAs([ref]$pdf, [ref]17)
 $doc.Close()
 $word.Quit()
