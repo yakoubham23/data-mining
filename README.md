@@ -16,6 +16,7 @@ Chaque fichier du projet possède son propre PDF illustré et coloré dans **`pd
 | **4** | **[04 — Code `preprocessing.py` en détail](pdfs_revision/04_Code_preprocessing_py_En_Detail.pdf)** | Lecture ARFF/CSV + cache `.pkl`, imputation, normalisation, outliers IQR, encodage & ACP. |
 | **5** | **[05 — Code `algorithms.py` en détail](pdfs_revision/05_Code_algorithms_py_En_Detail.pdf)** | Modèles Scikit-Learn, calculs manuels (Gini, Entropie, Moindres Carrés) & Validation Croisée K-Fold. |
 | **6** | **[06 — Code `charts.py` & `theme.py` en détail](pdfs_revision/06_Code_charts_et_theme_py_En_Detail.pdf)** | Graphiques Matplotlib haute dimension (arbre zoomé, carte 28×28) & injection CSS sombre. |
+| **7** | **[07 — Maîtrise Complète du Dataset 554 (MNIST)](pdfs_revision/07_Maitrise_Complete_Dataset_554_MNIST.pdf)** | Origine, images 28×28, statistiques exactes (80.86% de 0, 65 colonnes mortes), comportement des algos & questions spéciales data. |
 
 ---
 
