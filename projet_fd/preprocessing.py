@@ -66,7 +66,18 @@ def nettoyer_apres_chargement(df):
 
 
 def lire_arff(source):
-    """Lit un fichier ARFF (format Weka) et le transforme en DataFrame."""
+    """Lit un fichier ARFF (format Weka) et le transforme en DataFrame avec cache ultra-rapide."""
+    from pathlib import Path
+    # Si c'est un chemin de fichier, vérifier s'il existe une version cache .pkl ultra-rapide
+    if isinstance(source, (str, Path)):
+        p = Path(source)
+        pkl_path = p.with_suffix('.pkl')
+        if pkl_path.exists():
+            try:
+                return pd.read_pickle(str(pkl_path))
+            except Exception:
+                pass
+
     donnees, _ = arff.loadarff(source)
     df = pd.DataFrame(donnees)
 
@@ -74,6 +85,15 @@ def lire_arff(source):
     for col in df.select_dtypes(include='object').columns:
         df[col] = df[col].str.decode('utf-8')
         df[col] = df[col].replace('?', np.nan)   # '?' = valeur manquante en ARFF
+
+    # Sauvegarde automatique du cache pour les prochains démarrages instantanés
+    if isinstance(source, (str, Path)):
+        try:
+            p = Path(source)
+            df.to_pickle(str(p.with_suffix('.pkl')))
+        except Exception:
+            pass
+
     return df
 
 

@@ -49,3 +49,5 @@ projet_fd/data/patients_pretraite.csv
 # OS generated files
 .DS_Store
 Thumbs.db
+*.pkl
+dataset_554.pkl
