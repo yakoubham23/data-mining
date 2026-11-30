@@ -17,6 +17,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 from sklearn.datasets import load_diabetes, load_iris
+from sklearn.model_selection import train_test_split
 
 import algorithms as algo
 import atelier
@@ -46,15 +47,30 @@ def afficher(fig):
 
 def definir_dataset(df, nom):
     """Remplace le dataset en cours et remet tout à zéro."""
-    st.session_state.df_original = df.copy()
+    st.session_state.df_original = df
     st.session_state.df = df.copy()
     st.session_state.nom = nom
     st.session_state.historique = []        # liste des opérations de prétraitement
     st.session_state.derniere_op = None     # pour le tableau avant / après
     st.session_state.resultat = None        # dernier modèle entraîné
+    # Vider les caches liés au dataset précédent
+    for k in ('csv_export_data', 'kpi_cache', 'total_nulls', 'df_sample_cache', 'df_sample_cible'):
+        st.session_state.pop(k, None)
 
 
-@st.cache_data
+def echantillon_rapide(df, cible, n=5000):
+    """Renvoie un échantillon stratifié (mis en cache dans session_state) pour calculs rapides."""
+    if 'df_sample_cache' not in st.session_state or st.session_state.get('df_sample_cible') != (id(df), cible, n):
+        try:
+            _, sample = train_test_split(df, test_size=n, stratify=df[cible], random_state=42)
+        except ValueError:
+            sample = df.sample(min(len(df), n), random_state=42)
+        st.session_state.df_sample_cache = sample
+        st.session_state.df_sample_cible = (id(df), cible, n)
+    return st.session_state.df_sample_cache
+
+
+@st.cache_resource
 def dataset_exemple(nom):
     """Les jeux de données utilisés dans les TP."""
     if nom == "Diabetes Pima (TP1, TP2)":
@@ -105,9 +121,18 @@ with st.sidebar:
         st.markdown(f"**Taille :** {df.shape[0]} lignes × {df.shape[1]} colonnes")
         st.markdown(f"**Opérations appliquées :** {len(st.session_state.historique)}")
 
-        st.download_button("⬇ Télécharger les données (CSV)", df.to_csv(index=False).encode('utf-8'),
-                           file_name="donnees_pretraitees.csv", mime='text/csv',
-                           use_container_width=True)
+        if df.shape[0] * df.shape[1] > 100_000:
+            if st.button("📦 Préparer l'export CSV", use_container_width=True):
+                with st.spinner("Génération du CSV..."):
+                    st.session_state.csv_export_data = df.to_csv(index=False).encode('utf-8')
+            if 'csv_export_data' in st.session_state:
+                st.download_button("⬇ Télécharger maintenant (CSV)", st.session_state.csv_export_data,
+                                   file_name="donnees_pretraitees.csv", mime='text/csv',
+                                   use_container_width=True)
+        else:
+            st.download_button("⬇ Télécharger les données (CSV)", df.to_csv(index=False).encode('utf-8'),
+                               file_name="donnees_pretraitees.csv", mime='text/csv',
+                               use_container_width=True)
         if st.button("↺ Revenir aux données d'origine", use_container_width=True):
             definir_dataset(st.session_state.df_original, st.session_state.nom)
             st.rerun()
@@ -182,13 +207,13 @@ def page_donnees():
 def page_exploration():
     st.header("2. Exploration des données")
     df = st.session_state.df
-    numeriques = [c for c in df.columns if prep.est_numerique(df[c])]
+    numeriques = [c for c in df.select_dtypes(include='number').columns if not pd.api.types.is_bool_dtype(df[c])]
 
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Lignes", df.shape[0])
     c2.metric("Colonnes", df.shape[1], f"{len(numeriques)} numériques", delta_color='off')
-    
-    # Cache KPI pour éviter de recalculer sur 55 millions de cases à chaque re-run
+
+    # Cache KPI pour ne pas recalculer sur des millions de cellules à chaque clic
     if 'kpi_cache' not in st.session_state or st.session_state.get('kpi_id') != id(df):
         nb_nulls = int(df.isnull().sum().sum())
         nb_dups = int(df.duplicated().sum()) if len(df) <= 10000 else int(df.iloc[:5000].duplicated().sum())
@@ -196,25 +221,27 @@ def page_exploration():
         st.session_state.kpi_id = id(df)
     kpi_nulls, kpi_dups = st.session_state.kpi_cache
     c3.metric("Valeurs manquantes", kpi_nulls)
-    c4.metric("Doublons", kpi_dups)
+    c4.metric("Doublons" + (" (est.)" if len(df) > 10000 else ""), kpi_dups)
 
-    onglet1, onglet2, onglet3, onglet4 = st.tabs(
-        ["📋 Colonnes", "📈 Statistiques", "📊 Graphiques", "🔗 Corrélations"])
+    st.divider()
+    onglet_actif = st.radio("Vue d'exploration", ["📋 Colonnes", "📈 Statistiques", "📊 Graphiques", "🔗 Corrélations"],
+                            horizontal=True, label_visibility='collapsed')
 
-    with onglet1:
+    if onglet_actif == "📋 Colonnes":
         st.markdown("**Type et qualité de chaque colonne**")
         if df.shape[1] > 60:
-            st.caption(f"ℹ️ Affichage limité aux 50 premières colonnes et à la cible sur les {df.shape[1]} colonnes.")
+            st.caption(f"ℹ️ Affichage des 50 premières colonnes et de la cible sur {df.shape[1]} colonnes.")
             cols_sub = list(df.columns[:50]) + [df.columns[-1]]
             st.dataframe(prep.resume_colonnes(df[cols_sub]), use_container_width=True)
         else:
             st.dataframe(prep.resume_colonnes(df), use_container_width=True)
 
-    with onglet2:
+    elif onglet_actif == "📈 Statistiques":
         if numeriques:
             if len(numeriques) > 60:
-                st.caption(f"ℹ️ Statistiques des 50 variables à plus forte variance sur les {len(numeriques)} numériques.")
-                cols_top = df[numeriques].var().nlargest(50).index
+                st.caption(f"ℹ️ Statistiques des 50 variables à plus forte variance (sur un échantillon de 5 000 lignes pour la vitesse).")
+                df_sub = df.iloc[:5000] if len(df) > 5000 else df
+                cols_top = df_sub[numeriques].var().nlargest(50).index
                 stats = df[cols_top].describe().T[['mean', '50%', 'std', 'min', 'max']]
             else:
                 stats = df[numeriques].describe().T[['mean', '50%', 'std', 'min', 'max']]
@@ -223,24 +250,30 @@ def page_exploration():
         else:
             st.info("Aucune colonne numérique.")
 
-    with onglet3:
-        col = st.selectbox("Colonne à visualiser", df.columns)
+    elif onglet_actif == "📊 Graphiques":
+        # Par défaut sur MNIST, sélectionner la cible 'class' ou une variable centrale pour un graphe parlant
+        idx_def = len(df.columns) - 1 if len(df.columns) > 20 else 0
+        col = st.selectbox("Colonne à visualiser", df.columns, index=idx_def)
+        serie_viz = df[col].iloc[:10000] if len(df) > 10000 else df[col]
         if df[col].isnull().all():
             st.warning(f"La colonne « {col} » est entièrement vide : vous pouvez la supprimer.")
         elif prep.est_numerique(df[col]) and df[col].nunique() > 10:
-            afficher(charts.histogramme_boxplot(df[col]))
-            bas, haut = prep.bornes_iqr(df[col])
-            nb_outliers = int((~df[col].between(bas, haut) & df[col].notna()).sum())
-            nb_zeros = int((df[col] == 0).sum())
+            afficher(charts.histogramme_boxplot(serie_viz))
+            bas, haut = prep.bornes_iqr(serie_viz)
+            nb_outliers = int((~serie_viz.between(bas, haut) & serie_viz.notna()).sum())
+            nb_zeros = int((serie_viz == 0).sum())
             st.caption(f"Outliers (méthode IQR) : **{nb_outliers}**  —  valeurs égales à 0 : **{nb_zeros}**")
         else:
             afficher(charts.barres_categories(df[col]))
             st.caption("Si une classe est beaucoup plus fréquente que les autres, le dataset est "
                        "**déséquilibré** : pensez à stratifier la séparation Train / Test.")
 
-    with onglet4:
+    elif onglet_actif == "🔗 Corrélations":
         if len(numeriques) >= 2:
-            afficher(charts.heatmap_correlation(df[numeriques]))
+            df_corr = df[numeriques].iloc[:5000] if len(df) > 5000 else df[numeriques]
+            if len(numeriques) > 30:
+                st.caption("ℹ️ Matrice calculée sur les 25 variables à plus forte variance (échantillon 5 000 lignes).")
+            afficher(charts.heatmap_correlation(df_corr))
         else:
             st.info("Il faut au moins 2 colonnes numériques.")
 
@@ -262,7 +295,8 @@ def choisir_parametres():
     with c2:
         autres = [c for c in df.columns if c != cible]
         # Par défaut : toutes les colonnes numériques, sauf les identifiants (id, index...)
-        par_defaut = [c for c in autres if prep.est_numerique(df[c])
+        num_set = set(df.select_dtypes(include='number').columns)
+        par_defaut = [c for c in autres if c in num_set
                       and c.lower() not in ('id', 'index') and not c.lower().startswith('unnamed')]
         if len(autres) > 50:
             c_sel1, c_sel2 = st.columns([1, 1])
@@ -351,13 +385,7 @@ def page_algorithmes():
             help="Recommandé pour l'oral : permet des calculs instantanés (< 0.2s) avec 93.5% d'accuracy."
         )
         if mode_rapide:
-            if 'df_sample_cache' not in st.session_state or len(st.session_state.df_sample_cache) != 5000:
-                # Échantillonnage stratifié 5000 exemples
-                n_par_classe = max(10, int(5000 / max(1, df[p['cible']].nunique())))
-                st.session_state.df_sample_cache = df.groupby(p['cible'], as_index=False, group_keys=False).apply(
-                    lambda g: g.sample(min(len(g), n_par_classe), random_state=42)
-                )
-            df_actif = st.session_state.df_sample_cache
+            df_actif = echantillon_rapide(df, p['cible'], 5000)
             c_rapide2.caption(f"⚡ Échantillon actif : **{len(df_actif)}** images")
         else:
             c_rapide2.caption(f"Dataset complet : **{len(df)}** images")
@@ -593,12 +621,7 @@ def page_comparaison():
         c_cmp1, c_cmp2 = st.columns([1.5, 1])
         mode_rapide_cmp = c_cmp1.checkbox("⚡ Mode Rapide (échantillon 5 000 images)", value=True)
         if mode_rapide_cmp:
-            if 'df_sample_cache' not in st.session_state or len(st.session_state.df_sample_cache) != 5000:
-                n_par_classe = max(10, int(5000 / max(1, df[p['cible']].nunique())))
-                st.session_state.df_sample_cache = df.groupby(p['cible'], as_index=False, group_keys=False).apply(
-                    lambda g: g.sample(min(len(g), n_par_classe), random_state=42)
-                )
-            df_cmp = st.session_state.df_sample_cache
+            df_cmp = echantillon_rapide(df, p['cible'], 5000)
             c_cmp2.caption(f"⚡ Comparaison sur **{len(df_cmp)}** images")
 
     if not st.button("🚀 Comparer", type='primary'):

@@ -158,7 +158,9 @@ def options_operation(df, col, operation):
         options['valeur'] = st.text_input("Valeur de remplacement", "0", key='opt_valeur')
     elif operation == "Remplacer par la valeur du groupe":
         # Colonnes qui peuvent servir de groupe : peu de valeurs différentes (classe, sexe, ville...)
-        groupes = [c for c in df.columns if c != col and 1 < df[c].nunique() <= 20]
+        df_check = df.iloc[:1000] if len(df) > 1000 else df
+        groupes = [c for c in df.columns[:50] + ([df.columns[-1]] if len(df.columns) > 50 else [])
+                   if c != col and 1 < df_check[c].nunique() <= 20]
         if not groupes:
             st.warning("Aucune colonne ne peut servir de groupe (il faut 2 à 20 valeurs différentes).")
             return options
@@ -324,8 +326,11 @@ def onglet_lignes(df):
 
     with milieu:
         st.markdown("#### 🧽 Nettoyage global")
-        st.caption(f"Doublons : **{int(df.duplicated().sum())}**  —  lignes incomplètes : "
-                   f"**{int(df.isnull().any(axis=1).sum())}**")
+        if len(df) > 10000:
+            st.caption("Grand tableau : cliquez sur un bouton ci-dessous pour nettoyer.")
+        else:
+            st.caption(f"Doublons : **{int(df.duplicated().sum())}**  —  lignes incomplètes : "
+                       f"**{int(df.isnull().any(axis=1).sum())}**")
         if st.button("Supprimer les doublons", use_container_width=True):
             executer(lambda: prep.supprimer_doublons(df), "**Tableau** : doublons")
         if st.button("Supprimer les lignes incomplètes", use_container_width=True):
@@ -349,8 +354,11 @@ def onglet_edition(df):
     st.markdown("Modifiez les cellules directement, comme dans Excel. "
                 "Pour **ajouter** une ligne : cliquez sous la dernière ligne. "
                 "Pour **supprimer** : cochez les lignes à gauche puis appuyez sur *Suppr*.")
-    if len(df) > 5000:
-        st.caption("Grand tableau : l'édition peut être un peu lente.")
+    if len(df) > 2000 or df.shape[1] > 50:
+        st.warning(f"⚠️ Tableau très volumineux ({len(df)} × {df.shape[1]}). "
+                   "L'édition cellule par cellule directe est limitée aux datasets de moins de 2 000 lignes et 50 colonnes "
+                   "pour ne pas bloquer le navigateur. Utilisez plutôt les onglets **Colonnes** et **Lignes**.")
+        return
 
     # La clé change après chaque opération, sinon Streamlit ré-appliquerait les anciennes modifications
     modifie = st.data_editor(df, num_rows='dynamic', use_container_width=True, height=450,
@@ -384,7 +392,9 @@ def onglet_nouvelle_colonne(df):
 | `a + b - c` | Somme / différence de colonnes |
 | `` `ma colonne` * 2 `` | Nom avec espaces ou accents : entre accents graves |
 """)
-        st.markdown("**Colonnes disponibles :** " + ", ".join(f"`{c}`" for c in df.columns))
+        cols_list = df.columns[:30] if len(df.columns) > 30 else df.columns
+        suffix = f" ... (+{len(df.columns) - 30} autres)" if len(df.columns) > 30 else ""
+        st.markdown("**Colonnes disponibles :** " + ", ".join(f"`{c}`" for c in cols_list) + suffix)
 
     if formule:
         try:
@@ -454,8 +464,13 @@ def onglet_reduction(df):
     if len(numeriques) < 2:
         st.info("Il faut au moins 2 colonnes numériques.")
         return
-    cols_acp = st.multiselect("Colonnes à résumer", numeriques, default=numeriques[:-1],
-                              key='acp_cols')
+    if len(numeriques) > 50:
+        st.info(f"Dataset haute dimension ({len(numeriques)} colonnes numériques). Par défaut les 30 colonnes les plus variables sont pré-sélectionnées pour l'ACP.")
+        df_v = df.iloc[:2000] if len(df) > 2000 else df
+        def_acp = list(df_v[numeriques].var().nlargest(30).index)
+        cols_acp = st.multiselect("Colonnes à résumer", numeriques, default=def_acp, key='acp_cols')
+    else:
+        cols_acp = st.multiselect("Colonnes à résumer", numeriques, default=numeriques[:-1], key='acp_cols')
     if len(cols_acp) < 2:
         st.info("Choisissez au moins 2 colonnes.")
         return
@@ -464,7 +479,7 @@ def onglet_reduction(df):
         return
     constantes = [c for c in cols_acp if df[c].std() == 0]
     if constantes:
-        st.warning(f"Colonne(s) constante(s), inutiles pour l'ACP : {', '.join(constantes)}. "
+        st.warning(f"Colonne(s) constante(s), inutiles pour l'ACP : {', '.join(constantes[:10])}... "
                    "Retirez-les de la sélection.")
         return
     gauche, droite = st.columns([1, 1.4])
@@ -474,7 +489,8 @@ def onglet_reduction(df):
         if st.button("Appliquer l'ACP", type='primary'):
             executer(lambda: prep.appliquer_acp(df, cols_acp, nb), "**ACP**")
     with droite:
-        afficher(charts.variance_acp(df[cols_acp], nb))
+        df_acp_viz = df[cols_acp].iloc[:3000] if len(df) > 3000 else df[cols_acp]
+        afficher(charts.variance_acp(df_acp_viz, nb))
 
 
 # =====================================================================
@@ -527,7 +543,10 @@ def page_atelier():
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Lignes", df.shape[0])
     c2.metric("Colonnes", df.shape[1])
-    c3.metric("Valeurs manquantes", int(df.isnull().sum().sum()))
+    if 'at_nulls_cache' not in st.session_state or st.session_state.get('at_nulls_id') != id(df):
+        st.session_state.at_nulls_cache = int(df.isnull().sum().sum())
+        st.session_state.at_nulls_id = id(df)
+    c3.metric("Valeurs manquantes", st.session_state.at_nulls_cache)
     c4.metric("Opérations", len(st.session_state.historique))
 
     derniere = st.session_state.derniere_op
@@ -539,21 +558,31 @@ def page_atelier():
                 st.dataframe(comparaison.map(lambda v: round(v, 4) if isinstance(v, float) else v)
                              .astype(str), use_container_width=True)
 
-    onglets = st.tabs(["🧹 Colonnes", "🔢 Lignes", "✏️ Édition directe", "➕ Nouvelle colonne",
-                       "⚖️ Équilibrage & réduction", "📜 Historique"])
-    with onglets[0]:
+    st.divider()
+    onglet_actif = st.radio(
+        "Outil Atelier",
+        ["🧹 Colonnes", "🔢 Lignes", "✏️ Édition directe", "➕ Nouvelle colonne", "⚖️ Équilibrage & réduction", "📜 Historique"],
+        horizontal=True, label_visibility='collapsed'
+    )
+
+    if onglet_actif == "🧹 Colonnes":
         onglet_colonnes(df)
-    with onglets[1]:
+    elif onglet_actif == "🔢 Lignes":
         onglet_lignes(df)
-    with onglets[2]:
+    elif onglet_actif == "✏️ Édition directe":
         onglet_edition(df)
-    with onglets[3]:
+    elif onglet_actif == "➕ Nouvelle colonne":
         onglet_nouvelle_colonne(df)
-    with onglets[4]:
+    elif onglet_actif == "⚖️ Équilibrage & réduction":
         onglet_reduction(df)
-    with onglets[5]:
+    elif onglet_actif == "📜 Historique":
         onglet_historique()
 
     st.divider()
-    with st.expander("👁 Voir le tableau actuel"):
-        st.dataframe(df, use_container_width=True)
+    with st.expander("👁 Voir le tableau actuel (aperçu rapide)"):
+        if len(df) > 200 or df.shape[1] > 40:
+            st.caption(f"Aperçu des 100 premières lignes et 30 premières colonnes (sur {len(df)} × {df.shape[1]}).")
+            cols_show = list(df.columns[:30]) + ([df.columns[-1]] if df.shape[1] > 30 else [])
+            st.dataframe(df[cols_show].head(100), use_container_width=True)
+        else:
+            st.dataframe(df, use_container_width=True)
